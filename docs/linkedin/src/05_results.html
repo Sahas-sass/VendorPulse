@@ -1,0 +1,47 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="base.css">
+<style>
+  .top { position: absolute; left: 72px; right: 72px; top: 64px; }
+  h1 { font-size: 52px; font-weight: 800; letter-spacing: -.02em; margin-top: 14px; line-height: 1.08; }
+  h1 span { color: var(--teal); }
+  .sub { font-size: 21px; color: var(--ink-2); margin-top: 14px; line-height: 1.4; }
+  .chart { position: absolute; left: 72px; right: 72px; top: 300px; padding: 30px 32px 26px; }
+  .chart h3 { font-size: 22px; } .chart .k { font-size: 16px; color: var(--muted); margin-top: 4px; }
+  .row { display: grid; grid-template-columns: 250px 1fr; gap: 18px; align-items: center; margin-top: 30px; }
+  .row .l { font-size: 19px; font-weight: 600; } .row .l small { display: block; font-size: 15px; font-weight: 400; color: var(--muted); }
+  .track { position: relative; height: 44px; }
+  .fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 0 6px 6px 0; }
+  .val { position: absolute; top: 50%; transform: translateY(-50%); font-size: 22px; font-weight: 800; white-space: nowrap; }
+  .val small { font-size: 16px; font-weight: 400; color: var(--muted); margin-left: 8px; }
+  .axis { display: grid; grid-template-columns: 250px 1fr; gap: 18px; margin-top: 18px; }
+  .ticks { display: flex; justify-content: space-between; font-size: 14px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 6px; }
+  .tiles { position: absolute; left: 72px; right: 72px; top: 790px; display: flex; gap: 22px; }
+  .tile { flex: 1; padding: 32px 26px 30px; }
+  .tile .n { font-size: 54px; font-weight: 800; color: var(--teal); letter-spacing: -.02em; }
+  .tile .t { font-size: 20px; font-weight: 700; margin-top: 2px; } .tile .d { font-size: 15.5px; color: var(--muted); margin-top: 4px; line-height: 1.35; }
+  .note { position: absolute; left: 72px; right: 72px; top: 1090px; font-size: 15.5px; color: var(--muted); line-height: 1.45; }
+  .footer { bottom: 34px; }
+</style></head><body>
+<div class="top">
+  <div class="eyebrow">Results</div>
+  <h1>Sees the collapse <span>before it happens</span></h1>
+  <p class="sub">Classic forecasting only looks at yesterday's sales, so it misses sudden shocks. VendorPulse reads the weather and news that cause them.</p>
+</div>
+<div class="card chart">
+  <h3>F1 score on collapse days</h3>
+  <div class="k">Balances catching every collapse against raising false alarms · higher is better</div>
+  <div class="row"><div class="l">VendorPulse<small>multi-horizon network</small></div>
+    <div class="track"><div class="fill" style="width:98.8%;background:var(--teal)"></div><div class="val" style="right:14px;color:#fff">0.988</div></div></div>
+  <div class="row"><div class="l">Naïve persistence<small>tomorrow = today</small></div>
+    <div class="track"><div class="fill" style="width:12.2%;background:#B7C4CA"></div><div class="val" style="left:calc(12.2% + 12px)">0.122</div></div></div>
+  <div class="row"><div class="l">ARIMA<small>statistical time series</small></div>
+    <div class="track"><div class="fill" style="width:4px;background:#B7C4CA"></div><div class="val" style="left:16px">0.000<small>never raised an alert</small></div></div></div>
+  <div class="axis"><div></div><div class="ticks"><span>0</span><span>0.25</span><span>0.50</span><span>0.75</span><span>1.0</span></div></div>
+</div>
+<div class="tiles">
+  <div class="card tile"><div class="n">100%</div><div class="t">Recall</div><div class="d">Every collapse day in the test window was flagged</div></div>
+  <div class="card tile"><div class="n">97.6%</div><div class="t">Precision</div><div class="d">Alerts that pointed to a real collapse</div></div>
+  <div class="card tile"><div class="n">0.2%</div><div class="t">False-alarm rate</div><div class="d">Normal days wrongly flagged, vs 6.4% for persistence</div></div>
+</div>
+<p class="note">Measured on a held-out 120-day test window that follows the training period in time. The dataset is simulated and calibrated to Colombo's monsoon seasons and 2024 disruption events; validation with real NGO repayment and footfall data is the next step.</p>
+<div class="footer"><span><b>VendorPulse</b> · Team Nexio</span><span class="gh"><svg width="20" height="20" viewBox="0 0 24 24" fill="#0B1F2A"><path d="M12 .5a11.5 11.5 0 0 0-3.6 22.4c.6.1.8-.2.8-.6v-2c-3.2.7-3.9-1.5-3.9-1.5-.5-1.3-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.7-1.6-2.6-.3-5.3-1.3-5.3-5.7 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.8.8 1.2 1.9 1.2 3.1 0 4.4-2.7 5.4-5.3 5.7.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A11.5 11.5 0 0 0 12 .5Z"/></svg>github.com/Sahas-sass/VendorPulse</span></div>
+</body></html>
