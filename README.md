@@ -6,7 +6,6 @@
 [![Python 3.11](https://img.shields.io/badge/Python-3.11%2B-blue.svg)](https://python.org)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009688.svg)](https://fastapi.tiangolo.com)
 [![Expo](https://img.shields.io/badge/Expo%20SDK-58-000020.svg)](https://expo.dev)
-[![React](https://img.shields.io/badge/React-18.0%2B-61DAFB.svg)](https://react.dev)
 
 ---
 
@@ -29,7 +28,6 @@ Traditional micro-finance institutions and relief agencies act **retroactively**
 | **API** | `backend/` | FastAPI service: authentication, predictions, scenarios, dispatch workflow, benchmarks. SQLite by default, Supabase optional. |
 | **Data pipeline** | `data_pipeline/` | Weather (OpenWeatherMap → Open-Meteo fallback), Sri Lankan news RSS + rule-based NLP, corridor estimates, scenario simulator. |
 | **ML engine** | `ml_engine/` | Multi-horizon quantile network (trained in PyTorch, served in NumPy), naïve and ARIMA baselines, evaluation. |
-| **Web dashboard** | `frontend/` | React + Vite dashboard (desktop view of the same API). |
 | **Docs** | `docs/` | Technical report and 2-page summary. |
 
 ---
@@ -57,7 +55,6 @@ flowchart LR
         API[FastAPI + auth]
         DB[(SQLite / Supabase<br/>users, dispatches, prediction log)]
         APP[Expo mobile app]
-        WEB[Web dashboard]
     end
     W --> NORM
     N --> NLP --> NORM
@@ -67,7 +64,6 @@ flowchart LR
     ML --> CAP --> API
     API <--> DB
     API --> APP
-    API --> WEB
 ```
 
 ---
@@ -93,7 +89,7 @@ VendorPulse-ModelX/
 │   ├── src/app/(tabs)/           # Threats, Dispatches, Settings
 │   ├── src/app/zone/[id].tsx     # Zone detail + authorize bridge capital
 │   ├── src/lib/                  # API client, auth (SecureStore), app state, notifications
-│   └── src/components/           # Map, launch splash, forms, UI kit
+│   └── src/components/           # OpenStreetMap risk map, launch splash, forms, UI kit
 ├── backend/
 │   ├── app/api/auth.py           # /api/auth/*  register, login, me, logout
 │   ├── app/api/endpoints.py      # predictions, scenarios, dispatches, evaluation
@@ -111,7 +107,6 @@ VendorPulse-ModelX/
 │   ├── inference.py              # runtime predictor + explanations + bridge sizing
 │   ├── baselines/                # naïve, ARIMA
 │   └── evaluation/               # benchmark suite + results
-├── frontend/                     # React + Vite web dashboard
 └── docs/                         # technical report, 2-page summary
 ```
 
@@ -146,14 +141,7 @@ npx expo start
 ```
 Scan the QR code with Expo Go (Android) or the Camera app (iOS). The phone and computer must be on the same Wi-Fi; on Windows, allow Python and Node through the firewall for *Private* networks. Create an account on first launch.
 
-### 3. Web dashboard (optional)
-```bash
-cd frontend
-npm install
-npm run dev                           # http://localhost:5173
-```
-
-### 4. Tests & benchmarks
+### 3. Tests & benchmarks
 ```bash
 pytest backend/tests                  # API, auth and scenario behaviour
 cd mobile && npx tsc --noEmit && npx expo lint

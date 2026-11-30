@@ -5,7 +5,7 @@ import { useTheme } from '@/hooks/use-theme';
 import { STATUS_META } from '@/lib/format';
 import type { ZonePrediction } from '@/lib/types';
 
-/** react-native-maps has no web support; show a simple positioned plot instead. */
+/** react-native-webview has no web support; show a simple positioned plot instead. */
 export function RiskMap({ zones, height = 260, focusId }: { zones: ZonePrediction[]; height?: number; focusId?: string }) {
   const theme = useTheme();
   const lats = zones.map((z) => z.lat);
