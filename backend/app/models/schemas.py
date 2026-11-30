@@ -1,14 +1,11 @@
 """
-VendorPulse - Pydantic Request & Response Schemas
-Defines structured data contracts for zones, predictions, dispatches, and evaluations.
+VendorPulse - Pydantic request & response schemas.
 """
 
-from typing import List, Dict, Any, Optional
+from typing import Any, Dict, List, Literal, Optional
+
 from pydantic import BaseModel, Field
 
-class Coordinates(BaseModel):
-    lat: float
-    lon: float
 
 class ZoneSchema(BaseModel):
     id: str
@@ -21,40 +18,107 @@ class ZoneSchema(BaseModel):
     daily_volume_lkr: float
     baseline_vulnerability: float
 
+
+class RiskDriver(BaseModel):
+    id: str
+    factor: str  # rain | transit | closures | news | none
+    title: str
+    subtext: str
+    impact_pts: float = Field(description="Drop in collapse probability (percentage points) if this signal were normal")
+
+
+class Evidence(BaseModel):
+    source: str
+    headline: str
+    published_at: str = ""
+    url: str = ""
+    categories: List[str] = []
+
+
+class HorizonForecast(BaseModel):
+    date: str
+    impact_at: str
+    hours_until: float
+    rain_mm: float
+    condition: str
+    collapse_probability: float
+    p50_drop: float
+    p90_drop: float
+    status: str
+
+
 class RiskPredictionSchema(BaseModel):
     zone_id: str
     block_code: str
     name: str
-    status: str  # MONITOR, HIGH_RISK, CRITICAL
-    collapse_probability: float  # e.g., 90.0%
-    p50_risk: float
-    p90_risk: float
+    district: str
+    lat: float
+    lon: float
+    status: Literal["MONITOR", "HIGH_RISK", "CRITICAL"]
+    collapse_probability: float = Field(description="Percentage, 0-100")
+    p50_risk: float = Field(description="Median predicted foot-traffic drop (0-1)")
+    p90_risk: float = Field(description="90th percentile predicted foot-traffic drop (0-1)")
     confidence_score: float
     forecast_window_hours: int
-    risk_drivers: List[str]
-    time_to_collapse_hours: Optional[int] = 48
-    registered_vendors: Optional[int] = 0
-    capital_required_lkr: Optional[float] = 0.0
+    time_to_collapse_hours: int
+    collapse_expected_at: str
+    registered_vendors: int
+    bridge_per_vendor_lkr: float
+    capital_required_lkr: float
+    risk_drivers: List[RiskDriver]
+    evidence: List[Evidence]
+    horizons: List[HorizonForecast]
+
+
+class ScenarioRef(BaseModel):
+    id: str
+    title: str
+
+
+class PredictionsResponse(BaseModel):
+    mode: Literal["live", "scenario"]
+    scenario: Optional[ScenarioRef]
+    generated_at: str
+    degraded: bool = Field(description="True when live weather could not be fetched")
+    sources: Dict[str, str]
+    weather: Dict[str, Any]
+    zones: List[RiskPredictionSchema]
+
+
+class ScenarioSchema(BaseModel):
+    id: str
+    title: str
+    description: str
+
 
 class BridgeDispatchRequest(BaseModel):
     zone_id: str
-    block_code: str
-    coordinator_name: Optional[str] = "Field Outreach Coordinator (Nexio)"
-    vendors_count: int
-    capital_authorized_lkr: float
-    notes: Optional[str] = "Preemptive zero-interest liquidity bridge authorized before Friday trade disruption"
+    vendors_count: Optional[int] = Field(None, description="Defaults to the zone's registered vendors")
+    capital_authorized_lkr: Optional[float] = Field(None, description="Defaults to the model's recommended amount")
+    scenario: Optional[str] = Field(None, description="Scenario the decision was made under, if any")
+    notes: Optional[str] = None
+
 
 class BridgeDispatchResponse(BaseModel):
     id: str
     zone_id: str
+    block_code: Optional[str]
     coordinator_name: str
     vendors_count: int
     capital_authorized_lkr: float
     status: str
-    action_window_expires_at: str
+    mode: str
+    action_window_expires_at: Optional[str]
     created_at: str
+    updated_at: str
     notes: Optional[str]
-    message: str = "Bridge deployment authorized successfully. Dispatch alerts queued for local field officers."
+    created_by: Optional[str] = None
+    message: Optional[str] = None
+
+
+class DispatchStatusUpdate(BaseModel):
+    status: Literal["DISPATCHED", "COMPLETED", "CANCELLED"]
+
 
 class BenchmarkEvaluationSchema(BaseModel):
     model_name: str
