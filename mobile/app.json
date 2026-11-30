@@ -51,6 +51,17 @@
       "reactCompiler": true
     },
     "primaryColor": "#0F766E",
-    "description": "Early-warning app that predicts cash-flow collapse for Colombo street vendors 24-72h ahead."
+    "description": "Early-warning app that predicts cash-flow collapse for Colombo street vendors 24-72h ahead.",
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "1ff951da-f6d1-499f-8ae1-1fdec16c18e9"
+      }
+    },
+    "owner": "sahas_20"
   }
 }
