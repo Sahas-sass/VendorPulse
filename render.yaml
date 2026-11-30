@@ -1,0 +1,25 @@
+# Render Blueprint - VendorPulse API
+# Dashboard -> New -> Blueprint -> pick this repo. Render reads this file and asks for the
+# values marked `sync: false` (secrets are never stored in the repo).
+services:
+  - type: web
+    name: vendorpulse-api
+    runtime: python
+    region: singapore          # closest Render region to Sri Lanka
+    plan: free
+    buildCommand: pip install -r backend/requirements.txt
+    startCommand: uvicorn backend.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      # Render's disk is wiped on every deploy/restart, so accounts and dispatches must live in Supabase.
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_KEY          # the SECRET key (sb_secret_...), not the publishable one
+        sync: false
+      - key: OPENWEATHER_API_KEY   # optional; Open-Meteo is used without it
+        sync: false
+      - key: SCRAPER_USER_AGENT
+        value: VendorPulse-Research-Bot/1.0

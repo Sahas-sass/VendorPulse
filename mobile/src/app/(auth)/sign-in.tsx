@@ -57,6 +57,7 @@ export default function SignInScreen() {
           onSubmitEditing={submit}
         />
         <Button title={busy ? 'Signing in…' : 'Sign in'} disabled={busy} onPress={submit} />
+        {busy && <Text style={styles.hint}>First sign-in of the day can take up to a minute while the server wakes up.</Text>}
       </View>
 
       <View style={styles.footer}>
@@ -75,5 +76,6 @@ const styles = StyleSheet.create({
   form: { gap: 16 },
   footer: { flexDirection: 'row', justifyContent: 'center', gap: 6 },
   muted: { color: Colors.light.textSecondary, fontSize: 14 },
+  hint: { color: Colors.light.textSecondary, fontSize: 12, textAlign: 'center' },
   link: { color: Colors.light.accent, fontSize: 14, fontWeight: '700' },
 });

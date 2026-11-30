@@ -200,7 +200,20 @@ Held-out last 120 days of the dataset (never used for training or checkpoint sel
 ## 🗄️ Storage options
 
 * **SQLite (default):** `VENDORPULSE_DB_BACKEND=sqlite` in `.env`. Zero setup; file at `backend/vendorpulse.db`.
-* **Supabase:** remove that line, set `SUPABASE_URL` and the **service-role** `SUPABASE_KEY`, and run `backend/migrations/001…003` in the SQL editor.
+* **Supabase:** remove that line, set `SUPABASE_URL` and the **secret** `SUPABASE_KEY` (`sb_secret_…`), and run the migrations in the SQL editor (`001_initial_schema.sql`, then `supabase_setup.sql`).
+
+---
+
+## ☁️ Deploy the API (Render + Supabase)
+
+Render's free disk is wiped on every deploy and restart, so the hosted API stores data in Supabase.
+
+1. **Supabase → SQL Editor:** run `backend/migrations/001_initial_schema.sql` (new projects only), then `backend/migrations/supabase_setup.sql`. Copy the **secret key** from *Project Settings → API Keys*.
+2. **Render → New → Blueprint:** connect this GitHub repo and pick the branch. Render reads `render.yaml` and asks for `SUPABASE_URL`, `SUPABASE_KEY` (secret key) and optionally `OPENWEATHER_API_KEY`.
+3. Wait for the deploy, then open `https://<service>.onrender.com/api/health`. It should report `"database": "supabase"`.
+4. Point the app at it: in `mobile/.env` set `EXPO_PUBLIC_API_BASE=https://<service>.onrender.com/api` and restart Expo.
+
+Free services sleep after 15 minutes without traffic; the first request then takes up to a minute (the app says so while it waits). For demos, ping `/api/health` every 10 minutes with a free monitor such as UptimeRobot.
 
 ---
 

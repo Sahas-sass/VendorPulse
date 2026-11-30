@@ -37,7 +37,14 @@ export default function ThreatsScreen() {
 
           <ModeBanner />
 
-          {!data && loading && <ActivityIndicator style={{ marginTop: 48 }} />}
+          {!data && loading && (
+            <View style={styles.waking}>
+              <ActivityIndicator />
+              <ThemedText type="small" themeColor="textSecondary" style={{ textAlign: 'center' }}>
+                Loading forecasts… the first load after a quiet period can take up to a minute while the server wakes up.
+              </ThemedText>
+            </View>
+          )}
 
           {!data && !loading && error && (
             <Card>
@@ -100,4 +107,5 @@ const styles = StyleSheet.create({
   stat: { flex: 1, alignItems: 'center', paddingVertical: 12, gap: 0 },
   statNum: { fontSize: 26, fontWeight: '800', lineHeight: 30 },
   list: { gap: Spacing.two },
+  waking: { alignItems: 'center', gap: 12, marginTop: 40, paddingHorizontal: 24 },
 });
