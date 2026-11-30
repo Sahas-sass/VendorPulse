@@ -29,7 +29,7 @@ export default function App() {
   async function loadData() {
     setIsLoading(true);
     try {
-      const preds = await fetchPredictions();
+      const { zones: preds } = await fetchPredictions();
       setPredictions(preds);
       const pettah = preds.find(p => p.block_code === 'P-04') || preds[0];
       setSelectedZone(pettah);
@@ -53,10 +53,9 @@ export default function App() {
     try {
       const payload = {
         zone_id: zone.zone_id,
-        block_code: zone.block_code,
         coordinator_name: "Field Outreach Coordinator (Nexio)",
-        vendors_count: zone.registered_vendors || 142,
-        capital_authorized_lkr: zone.capital_required_lkr || 2500000.0,
+        vendors_count: zone.registered_vendors,
+        capital_authorized_lkr: zone.capital_required_lkr > 0 ? zone.capital_required_lkr : undefined,
         notes: `Preemptive zero-interest liquidity bridge authorized for Block ${zone.block_code}`
       };
       const result = await authorizeBridge(payload);
@@ -87,7 +86,7 @@ export default function App() {
             className="flex items-center space-x-1.5 bg-emerald-50 border border-emerald-200 text-emerald-700 px-3 py-1 rounded-full text-[11px] font-bold hover:bg-emerald-100/70 transition shadow-2xs"
           >
             <BarChart2 className="w-3.5 h-3.5" />
-            <span>F1: 0.773 (PASS)</span>
+            <span>F1: {benchmarks[0] ? benchmarks[0].f1_score.toFixed(3) : '—'}</span>
           </button>
 
           {/* Device Frame Toggle */}
