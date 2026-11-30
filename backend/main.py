@@ -21,8 +21,10 @@ load_dotenv()
 
 try:
     from backend.app.api.endpoints import router as api_router
+    from backend.app.api.auth import router as auth_router
 except ImportError:
     from app.api.endpoints import router as api_router
+    from app.api.auth import router as auth_router
 
 app = FastAPI(
     title="VendorPulse Early-Warning Intelligence API",
@@ -36,12 +38,13 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,  # auth uses bearer tokens, never cookies
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 # Register Core API routes
+app.include_router(auth_router)
 app.include_router(api_router)
 
 @app.get("/")
@@ -54,10 +57,17 @@ def root():
         "api_documentation": "/docs",
         "core_endpoints": [
             "/api/health",
+            "/api/auth/register",
+            "/api/auth/login",
+            "/api/auth/me",
             "/api/zones",
-            "/api/predictions",
+            "/api/scenarios",
+            "/api/predictions?scenario=<id>",
+            "/api/predictions/{zone_id}",
+            "/api/pipeline/refresh",
             "/api/dispatch/authorize",
             "/api/dispatches",
+            "/api/dispatches/{id}",
             "/api/evaluation"
         ]
     }

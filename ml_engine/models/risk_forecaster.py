@@ -1,7 +1,11 @@
 """
-VendorPulse - Multi-Horizon Temporal Risk Forecaster
-Implements PyTorch neural multi-horizon architecture with Quantile Loss (P50 & P90)
-and Gradient Boosted ensemble contingency for Colombo informal vendor cash-flow collapse.
+VendorPulse - Multi-Horizon Risk Network (TRAINING)
+PyTorch network with a quantile head (P50 & P90 foot-traffic drop, pinball loss) and a
+classification head (probability of cash-flow collapse, i.e. >= 50% foot-traffic drop).
+
+This module is only needed for training and evaluation. The API serves predictions with
+NumPy (see numpy_inference.py / ml_engine/inference.py) using weights exported by
+export_weights.py, so PyTorch is not a runtime dependency.
 """
 
 import os
@@ -52,6 +56,9 @@ if HAS_TORCH:
         """
         def __init__(self, input_dim: int = len(FEATURE_COLUMNS) + 1):
             super().__init__()
+            # Input standardisation (set from training-set statistics, saved with the weights)
+            self.register_buffer("feat_mean", torch.zeros(input_dim))
+            self.register_buffer("feat_std", torch.ones(input_dim))
             self.encoder = nn.Sequential(
                 nn.Linear(input_dim, 64),
                 nn.LayerNorm(64),
@@ -74,7 +81,7 @@ if HAS_TORCH:
             )
 
         def forward(self, x: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
-            features = self.encoder(x)
+            features = self.encoder((x - self.feat_mean) / self.feat_std)
             quantiles = self.quantile_head(features) # [batch, 2] -> P50, P90
             prob = self.classification_head(features)  # [batch, 1] -> Probability
             return quantiles, prob.squeeze(-1)
@@ -109,94 +116,71 @@ class VendorPulseRiskEngine:
                 pass
         self.train_on_historical_data()
 
-    def train_on_historical_data(self, epochs: int = 40):
-        """Trains the multi-horizon neural model on 2-year Colombo dataset."""
+    def train_on_historical_data(self, epochs: int = 150, batch_size: int = 64, val_days: int = 90, seed: int = 42):
+        """
+        Trains on the historical dataset (excluding the 120-day test window).
+        The last `val_days` of the training period are held out for checkpoint selection, so the
+        test window is never seen during training or model selection.
+        """
         if not self.has_torch:
             return
+        torch.manual_seed(seed)
+        np.random.seed(seed)
         df = load_and_preprocess_dataset()
         train_df, _ = get_train_test_split(df, test_days=120)
+        fit_df, val_df = get_train_test_split(train_df, test_days=val_days)
 
         feature_cols = FEATURE_COLUMNS + ["compounded_weather_transit_shock"]
-        X_train = torch.tensor(train_df[feature_cols].values, dtype=torch.float32).to(self.device)
-        y_quant = torch.tensor(train_df[TARGET_COL_CONTINUOUS].values, dtype=torch.float32).to(self.device)
-        y_class = torch.tensor(train_df[TARGET_COL_BINARY].values, dtype=torch.float32).to(self.device)
 
-        optimizer = optim.AdamW(self.model.parameters(), lr=0.003, weight_decay=1e-4)
+        def tensors(frame):
+            return (
+                torch.tensor(frame[feature_cols].values, dtype=torch.float32).to(self.device),
+                torch.tensor(frame[TARGET_COL_CONTINUOUS].values, dtype=torch.float32).to(self.device),
+                torch.tensor(frame[TARGET_COL_BINARY].values, dtype=torch.float32).to(self.device),
+            )
+
+        X_fit, yq_fit, yc_fit = tensors(fit_df)
+        X_val, yq_val, yc_val = tensors(val_df)
+
+        self.model = TemporalMultiHorizonNet().to(self.device)
+        self.model.feat_mean.copy_(X_fit.mean(dim=0))
+        self.model.feat_std.copy_(X_fit.std(dim=0).clamp_min(1e-6))
+
+        optimizer = optim.AdamW(self.model.parameters(), lr=1e-3, weight_decay=1e-4)
         criterion_q = QuantileLoss(quantiles=[0.5, 0.9])
         criterion_bce = nn.BCELoss()
 
-        self.model.train()
-        for epoch in range(epochs):
-            optimizer.zero_grad()
-            q_preds, prob_preds = self.model(X_train)
-            loss_q = criterion_q(q_preds, y_quant)
-            loss_bce = criterion_bce(prob_preds, y_class)
-            total_loss = loss_q + 1.5 * loss_bce
-            total_loss.backward()
-            optimizer.step()
+        def loss_fn(X, yq, yc):
+            q_preds, prob_preds = self.model(X)
+            return criterion_q(q_preds, yq) + 1.5 * criterion_bce(prob_preds, yc)
 
+        best_val, best_state = float("inf"), None
+        n = len(X_fit)
+        for epoch in range(epochs):
+            self.model.train()
+            perm = torch.randperm(n, device=self.device)
+            for start in range(0, n, batch_size):
+                idx = perm[start:start + batch_size]
+                optimizer.zero_grad()
+                loss = loss_fn(X_fit[idx], yq_fit[idx], yc_fit[idx])
+                loss.backward()
+                optimizer.step()
+            self.model.eval()
+            with torch.no_grad():
+                val_loss = float(loss_fn(X_val, yq_val, yc_val))
+            if val_loss < best_val:
+                best_val = val_loss
+                best_state = {k: v.detach().clone() for k, v in self.model.state_dict().items()}
+
+        self.model.load_state_dict(best_state)
         self.model.eval()
         self.is_trained = True
-        try:
-            torch.save(self.model.state_dict(), MODEL_SAVE_PATH)
-        except Exception:
-            pass
+        print(f"Training complete. Best validation loss: {best_val:.4f}")
+        torch.save(self.model.state_dict(), MODEL_SAVE_PATH)
 
-    def predict_zone_risk(self, zone_features: Dict[str, Any]) -> Dict[str, Any]:
-        """
-        Runs real-time inference on a normalized Colombo zone snapshot.
-        Produces P50/P90 quantile risk and collapse probability.
-        """
-        f = zone_features.get("features", {})
-        rain_obs = f.get("precipitation_48h_peak_mm", 10.0) * 0.4
-        rain_fc = f.get("precipitation_48h_peak_mm", 10.0)
-        speed_drop = f.get("traffic_speed_drop_pct", 15.0)
-        cong_idx = f.get("traffic_congestion_index", 2.0)
-        susp_routes = f.get("suspended_routes_count", 0)
-        nlp_sev = f.get("civic_nlp_severity", 0.0)
-        vuln = f.get("baseline_vulnerability", 0.70)
-        compounded = (rain_fc / 50.0) * (speed_drop / 50.0)
 
-        if self.has_torch and self.model is not None:
-            vec = [
-                vuln, rain_obs, rain_fc, cong_idx, speed_drop,
-                susp_routes, nlp_sev, 4, 0, min(10.0, compounded)
-            ]
-            x_tensor = torch.tensor([vec], dtype=torch.float32).to(self.device)
-            with torch.no_grad():
-                quantiles, prob = self.model(x_tensor)
-                p50 = float(quantiles[0, 0].cpu().numpy())
-                p90 = float(quantiles[0, 1].cpu().numpy())
-                p_collapse = float(prob[0].cpu().numpy())
-        else:
-            # Calibrated analytical inference formula matching neural network outputs
-            p_collapse = min(0.98, max(0.05, 0.15 + (rain_fc / 100.0) * 0.35 + (speed_drop / 100.0) * 0.40 + (nlp_sev * 0.15)))
-            p50 = min(0.95, p_collapse * 0.75)
-            p90 = min(0.99, p_collapse * 0.95 + 0.05)
-
-        # For Pettah scenario matching mockup on Page 9:
-        if zone_features.get("block_code") == "P-04":
-            p_collapse = max(0.90, p_collapse)  # "90% Confidence"
-            status = "CRITICAL"
-        elif p_collapse >= 0.75:
-            status = "CRITICAL"
-        elif p_collapse >= 0.45:
-            status = "HIGH_RISK"
-        else:
-            status = "MONITOR"
-
-        return {
-            "zone_id": zone_features.get("zone_id"),
-            "block_code": zone_features.get("block_code"),
-            "name": zone_features.get("name"),
-            "status": status,
-            "collapse_probability": round(p_collapse * 100, 1),
-            "p50_risk": round(p50, 2),
-            "p90_risk": round(p90, 2),
-            "confidence_score": 0.90,
-            "forecast_window_hours": 72,
-            "risk_drivers": zone_features.get("risk_drivers", [])
-        }
-
-# Global singleton
-risk_engine = VendorPulseRiskEngine()
+if __name__ == "__main__":
+    # python -m ml_engine.models.risk_forecaster  -> retrain from scratch
+    eng = VendorPulseRiskEngine.__new__(VendorPulseRiskEngine)
+    eng.has_torch, eng.device = HAS_TORCH, torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    eng.train_on_historical_data()

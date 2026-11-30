@@ -1,103 +1,78 @@
 """
-VendorPulse - Local Sri Lankan Civic & Transit RSS Scraper
-Ingests news feeds from Ada Derana and NewsFirst, filtering and routing municipal announcements
-to the Colombo NLP entity extractor.
+VendorPulse - Sri Lankan civic & transit news ingestion (RSS).
+
+Fetches live RSS items from Sri Lankan news sites (in parallel) and runs them through the Colombo
+entity extractor. Only items that mention a known Colombo commercial zone AND a disruption
+category are returned. No synthetic reports are injected here; demo bulletins live in
+data_pipeline/scenarios.py.
 """
 
 import os
-import json
+import time
 import xml.etree.ElementTree as ET
-from typing import List, Dict, Any
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any, Dict, List, Tuple
+
 import requests
+
 from .entity_extractor import ColomboCivicEntityExtractor
 
+# NewsFirst was dropped: its feed returns 403 to all automated clients.
 RSS_FEEDS = [
-    {"source": "Ada Derana", "url": "http://www.adaderana.lk/rss.php"},
-    {"source": "NewsFirst", "url": "https://www.newsfirst.lk/feed/"}
+    {"source": "Ada Derana", "url": "https://www.adaderana.lk/rss.php"},
+    {"source": "Newswire", "url": "https://www.newswire.lk/feed/"},
+    {"source": "Daily Mirror", "url": "https://www.dailymirror.lk/rss/breaking_news/108"},
 ]
+CACHE_TTL_SECONDS = 15 * 60
+MAX_ITEMS_PER_FEED = 30
 
-# Curated ground-truth civic disruption announcements for Colombo validation
-VALIDATION_DISRUPTION_REPORTS = [
-    {
-        "source": "Ada Derana Flash",
-        "headline": "Incessant rains cause heavy flooding and drainage overflow along Bodhiraja Mawatha in Pettah",
-        "summary": "Pedestrian movement and street commercial activity severely obstructed as primary drainage overflows across Colombo 11 Pettah Central Market. Municipal teams deployed.",
-        "published_at": "Today, 07:30 AM",
-        "zone_hint": "ZONE-PETTAH-01"
-    },
-    {
-        "source": "NewsFirst Breaking",
-        "headline": "Bus Route 138 suspended indefinitely following driver union dispute at Pettah Bastian Mawatha",
-        "summary": "Commuters stranded as private bus operators on Route 138 (Maharagama - Pettah) halt operations. Foot traffic entering Pettah market projected down significantly.",
-        "published_at": "Today, 08:15 AM",
-        "zone_hint": "ZONE-PETTAH-01"
-    },
-    {
-        "source": "Daily Mirror Civic",
-        "headline": "Severe waterlogging around Maradana Technical Junction; heavy vehicular gridlock on Sri Sangaraja Mawatha",
-        "summary": "Vehicles moving at crawling speeds of under 5 km/h. Informal market stalls near Technical Junction forced to close early.",
-        "published_at": "Today, 06:45 AM",
-        "zone_hint": "ZONE-MARADANA-01"
-    },
-    {
-        "source": "Ada Derana Alert",
-        "headline": "Supply trucks stranded near Maligawatta Vegetable Market due to canal water levels",
-        "summary": "Wholesale distribution of vegetables delayed. High probability of daily turnover slump for street vendors.",
-        "published_at": "Today, 05:20 AM",
-        "zone_hint": "ZONE-MALIGAWATTA-01"
-    }
-]
 
 class ColomboNewsScraper:
     def __init__(self):
         self.extractor = ColomboCivicEntityExtractor()
+        self.user_agent = os.getenv("SCRAPER_USER_AGENT", "VendorPulse-Research-Bot/1.0")
+        self._cache: List[Dict[str, Any]] = []
+        self._cache_time = 0.0
+        self.last_status: Dict[str, str] = {}
+
+    def analyse(self, items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Runs NLP over raw {source, headline, summary, published_at} items; keeps zone-relevant disruptions."""
+        out = []
+        for it in items:
+            nlp = self.extractor.extract_from_text(it["headline"], it.get("summary", ""))
+            if nlp["matched_zones"] and nlp["detected_categories"]:
+                out.append({**it, "nlp_data": nlp})
+        return out
 
     def fetch_recent_civic_disruptions(self) -> List[Dict[str, Any]]:
-        """
-        Attempts to fetch live RSS items from Ada Derana/NewsFirst;
-        combines them with calibrated ground-truth Colombo disruption bulletins.
-        """
-        results = []
+        if os.getenv("TESTING", "").lower() in ("1", "true", "yes") or os.getenv("VENDORPULSE_OFFLINE", "").lower() in ("1", "true", "yes"):
+            self.last_status = {f["source"]: "skipped (offline)" for f in RSS_FEEDS}
+            return []
+        if time.time() - self._cache_time < CACHE_TTL_SECONDS:
+            return self._cache
 
-        # Fast bypass during test or offline mode
-        skip_rss = os.getenv("TESTING", "").lower() in ["1", "true", "yes"]
+        with ThreadPoolExecutor(max_workers=len(RSS_FEEDS)) as pool:
+            results = list(pool.map(self._fetch_feed, RSS_FEEDS))
+        raw = []
+        for feed, (items, status) in zip(RSS_FEEDS, results):
+            raw.extend(items)
+            self.last_status[feed["source"]] = status
 
-        # 1. Attempt Live RSS Fetching (only if not in test mode)
-        if not skip_rss:
-            for feed in RSS_FEEDS:
-                try:
-                    resp = requests.get(feed["url"], timeout=1.5, headers={"User-Agent": "VendorPulse-Bot/1.0"})
-                    if resp.status_code == 200:
-                        root = ET.fromstring(resp.content)
-                        items = root.findall(".//item")
-                        for item in items[:8]:
-                            title = item.findtext("title") or ""
-                            desc = item.findtext("description") or ""
-                            pub_date = item.findtext("pubDate") or "Live"
-                            
-                            # Run NLP extraction to see if it pertains to Colombo commercial zones
-                            extracted = self.extractor.extract_from_text(title, desc)
-                            if extracted["detected_categories"]:
-                                results.append({
-                                    "source": feed["source"],
-                                    "headline": title,
-                                    "summary": desc[:200],
-                                    "published_at": pub_date,
-                                    "nlp_data": extracted
-                                })
-                except Exception:
-                    # Expected when offline or under firewall; proceed gracefully
-                    pass
+        self._cache = self.analyse(raw)
+        self._cache_time = time.time()
+        return self._cache
 
-        # 2. Enrich with Ground-Truth Colombo Validation Incidents
-        for report in VALIDATION_DISRUPTION_REPORTS:
-            extracted = self.extractor.extract_from_text(report["headline"], report["summary"])
-            results.append({
-                "source": report["source"],
-                "headline": report["headline"],
-                "summary": report["summary"],
-                "published_at": report["published_at"],
-                "nlp_data": extracted
-            })
-
-        return results
+    def _fetch_feed(self, feed: Dict[str, str]) -> Tuple[List[Dict[str, Any]], str]:
+        try:
+            resp = requests.get(feed["url"], timeout=6, headers={"User-Agent": self.user_agent})
+            resp.raise_for_status()
+            items = ET.fromstring(resp.content).findall(".//item")[:MAX_ITEMS_PER_FEED]
+            return [{
+                "source": feed["source"],
+                "headline": (item.findtext("title") or "").strip(),
+                "summary": (item.findtext("description") or "")[:300],
+                "published_at": item.findtext("pubDate") or "",
+                "url": item.findtext("link") or "",
+            } for item in items], f"ok ({len(items)} items)"
+        except Exception as e:
+            return [], f"failed: {type(e).__name__}"

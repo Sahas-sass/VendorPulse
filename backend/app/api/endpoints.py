@@ -1,143 +1,184 @@
 """
-VendorPulse - FastAPI Endpoints & Routing
-Handles API requests for zones, predictive risk forecasts, bridge loan dispatch authorization,
-and live pipeline data polling.
+VendorPulse - API routes.
+
+GET   /api/health
+GET   /api/zones
+GET   /api/scenarios
+GET   /api/predictions?scenario=<id>          live by default
+GET   /api/predictions/{zone_id}?scenario=<id>
+POST  /api/pipeline/refresh                   clear caches and re-ingest
+POST  /api/dispatch/authorize                 (sign-in required)
+GET   /api/dispatches                         (sign-in required)
+PATCH /api/dispatches/{dispatch_id}           (sign-in required) AUTHORIZED -> DISPATCHED -> COMPLETED / CANCELLED
+GET   /api/evaluation
 """
 
-import os
 import json
-from typing import List, Dict, Any
-from fastapi import APIRouter, HTTPException, BackgroundTasks
+import os
+import threading
+import time
+from typing import Any, Dict, List, Optional
 
+from fastapi import APIRouter, Depends, HTTPException, Query
+
+from data_pipeline.normalizer import DataPipelineNormalizer
+from data_pipeline.scenarios import list_scenarios
+from data_pipeline.zones import COLOMBO_COMMERCIAL_ZONES
+from ml_engine.inference import RiskPredictor
+
+from ..core.database import InvalidTransition, db_client
+from .auth import current_user
 from ..models.schemas import (
-    ZoneSchema,
-    RiskPredictionSchema,
+    BenchmarkEvaluationSchema,
     BridgeDispatchRequest,
     BridgeDispatchResponse,
-    BenchmarkEvaluationSchema
+    DispatchStatusUpdate,
+    PredictionsResponse,
+    RiskPredictionSchema,
+    ScenarioSchema,
+    ZoneSchema,
 )
-from ..core.supabase_client import db_client
-from data_pipeline.normalizer import DataPipelineNormalizer
-from data_pipeline.zones import COLOMBO_COMMERCIAL_ZONES
-from ml_engine.models.risk_forecaster import risk_engine
 
-router = APIRouter(prefix="/api", tags=["VendorPulse Core Services"])
-normalizer = DataPipelineNormalizer()
+router = APIRouter(prefix="/api", tags=["VendorPulse"])
+
+PREDICTION_CACHE_TTL = 10 * 60
+REFRESH_COOLDOWN_SECONDS = 60
+EVAL_FILE = os.path.join(os.path.dirname(__file__), "..", "..", "..", "ml_engine", "evaluation", "evaluation_results.json")
+STATUS_ORDER = {"CRITICAL": 0, "HIGH_RISK": 1, "MONITOR": 2}
+
+_normalizer = DataPipelineNormalizer()
+_predictor = RiskPredictor()
+_cache: Dict[str, Any] = {}
+_cache_lock = threading.Lock()
+
+
+def compute_predictions(scenario: Optional[str] = None, force: bool = False) -> Dict[str, Any]:
+    key = scenario or "__live__"
+    with _cache_lock:
+        hit = _cache.get(key)
+        if hit and not force and time.time() - hit[0] < PREDICTION_CACHE_TTL:
+            return hit[1]
+    try:
+        ctx = _normalizer.build_context(scenario)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Unknown scenario '{scenario}'")
+
+    zones = [_predictor.predict_zone(zs, ctx["degraded"]) for zs in ctx["zones"]]
+    zones.sort(key=lambda z: (STATUS_ORDER[z["status"]], -z["collapse_probability"]))
+    payload = {
+        "mode": ctx["mode"],
+        "scenario": ctx["scenario"],
+        "generated_at": ctx["generated_at"],
+        "degraded": ctx["degraded"],
+        "sources": ctx["sources"],
+        "weather": ctx["weather"],
+        "zones": zones,
+    }
+    db_client.log_predictions(zones, ctx["mode"])
+    with _cache_lock:
+        _cache[key] = (time.time(), payload)
+    return payload
+
 
 @router.get("/health")
 def health_check():
     return {
         "status": "healthy",
         "service": "VendorPulse Intelligence Core",
-        "version": "2.0.0",
-        "database": "Supabase PostgreSQL (Hybrid Cache Active)",
-        "model": "Temporal Multi-Horizon Neural Forecaster (PyTorch)"
+        "version": "2.2.0",
+        "database": db_client.backend_name,
+        "model": "Multi-horizon quantile network (NumPy inference)",
     }
+
 
 @router.get("/zones", response_model=List[ZoneSchema])
 def list_zones():
-    """Returns all pre-mapped high-density informal commercial zones in Colombo."""
-    zones = db_client.get_all_zones()
-    return zones
+    return [{
+        "id": z["zone_id"], "block_code": z["block_code"], "name": z["name"], "district": z["district"],
+        "lat": z["coordinates"]["lat"], "lon": z["coordinates"]["lon"], "registered_vendors": z["registered_vendors"],
+        "daily_volume_lkr": z["daily_volume_lkr"], "baseline_vulnerability": z["baseline_vulnerability_score"],
+    } for z in COLOMBO_COMMERCIAL_ZONES]
 
-@router.get("/predictions", response_model=List[RiskPredictionSchema])
-def get_all_predictions():
-    """
-    Executes the multi-modal intelligence pipeline across all zones.
-    Produces 48h-72h forward collapse risk predictions, Quantile Loss bounds,
-    and localized risk drivers.
-    """
-    snapshots = normalizer.generate_zone_feature_snapshots()
-    results = []
 
-    for s in snapshots:
-        pred = risk_engine.predict_zone_risk(s)
-        
-        # Enrich with zone financial and vendor metadata
-        zid = s["zone_id"]
-        zone_meta = next((z for z in COLOMBO_COMMERCIAL_ZONES if z["zone_id"] == zid), None)
-        vendors = zone_meta["registered_vendors"] if zone_meta else 100
-        capital = zone_meta["daily_volume_lkr"] if zone_meta else 1500000.0
+@router.get("/scenarios", response_model=List[ScenarioSchema])
+def get_scenarios():
+    return list_scenarios()
 
-        # Time to collapse estimation
-        time_to_collapse = 48 if pred["status"] in ["CRITICAL", "HIGH_RISK"] else 72
-        if s["block_code"] == "M-12":
-            time_to_collapse = 72
 
-        enriched_pred = {
-            "zone_id": s["zone_id"],
-            "block_code": s["block_code"],
-            "name": s["name"],
-            "status": pred["status"],
-            "collapse_probability": pred["collapse_probability"],
-            "p50_risk": pred["p50_risk"],
-            "p90_risk": pred["p90_risk"],
-            "confidence_score": pred["confidence_score"],
-            "forecast_window_hours": pred["forecast_window_hours"],
-            "risk_drivers": pred["risk_drivers"],
-            "time_to_collapse_hours": time_to_collapse,
-            "registered_vendors": vendors,
-            "capital_required_lkr": capital
-        }
+@router.get("/predictions", response_model=PredictionsResponse)
+def get_predictions(scenario: Optional[str] = Query(None, description="Scenario id; omit for live data")):
+    return compute_predictions(scenario)
 
-        # Save to database store (Supabase)
-        db_client.save_prediction(enriched_pred)
-        results.append(enriched_pred)
-
-    # Sort so CRITICAL zones appear first
-    priority_order = {"CRITICAL": 0, "HIGH_RISK": 1, "MONITOR": 2}
-    results.sort(key=lambda x: priority_order.get(x["status"], 3))
-    return results
 
 @router.get("/predictions/{zone_id}", response_model=RiskPredictionSchema)
-def get_zone_prediction(zone_id: str):
-    """Returns predictive risk details for a single target zone."""
-    all_preds = get_all_predictions()
-    match = next((p for p in all_preds if p["zone_id"] == zone_id), None)
+def get_zone_prediction(zone_id: str, scenario: Optional[str] = None):
+    match = next((z for z in compute_predictions(scenario)["zones"] if z["zone_id"] == zone_id), None)
     if not match:
-        raise HTTPException(status_code=404, detail=f"Zone '{zone_id}' not found.")
+        raise HTTPException(status_code=404, detail=f"Zone '{zone_id}' not found")
     return match
 
-@router.post("/dispatch/authorize", response_model=BridgeDispatchResponse)
-def authorize_bridge_deployment(payload: BridgeDispatchRequest):
-    """
-    Authorizes preemptive zero-interest emergency bridge liquidity deployment for a commercial zone.
-    Logs decision to Supabase database with audit timestamp and initiates field dispatch.
-    """
-    dispatch_record = db_client.record_bridge_dispatch(payload.model_dump())
-    return BridgeDispatchResponse(
-        id=dispatch_record["id"],
-        zone_id=dispatch_record["zone_id"],
-        coordinator_name=dispatch_record["coordinator_name"],
-        vendors_count=dispatch_record["vendors_count"],
-        capital_authorized_lkr=dispatch_record["capital_authorized_lkr"],
-        status=dispatch_record["status"],
-        action_window_expires_at=dispatch_record["action_window_expires_at"],
-        created_at=dispatch_record["created_at"],
-        notes=dispatch_record.get("notes"),
-        message=f"Preemptive bridge liquidity of Rs {payload.capital_authorized_lkr:,.0f} successfully authorized for {payload.vendors_count} informal vendors in Block {payload.block_code}."
-    )
 
-@router.get("/dispatches")
-def list_dispatches():
-    """Returns audit log of all bridge capital disbursements authorized by coordinators."""
-    return db_client.get_all_dispatches()
+_last_refresh: Dict[str, float] = {}
+
+
+@router.post("/pipeline/refresh", response_model=PredictionsResponse)
+def refresh_pipeline(scenario: Optional[str] = None, user: Dict[str, Any] = Depends(current_user)):
+    """Clears weather/news/prediction caches and recomputes (sign-in required, at most once a minute)."""
+    key = scenario or "__live__"
+    if time.time() - _last_refresh.get(key, 0) < REFRESH_COOLDOWN_SECONDS:
+        return compute_predictions(scenario)  # recently refreshed: serve the fresh cache
+    _last_refresh[key] = time.time()
+    return force_refresh(scenario)
+
+
+def force_refresh(scenario: Optional[str] = None) -> Dict[str, Any]:
+    """Internal: clear caches and recompute (used by the scheduler and the refresh endpoint)."""
+    _normalizer.weather._cache_time = 0
+    _normalizer.news._cache_time = 0
+    return compute_predictions(scenario, force=True)
+
+
+@router.post("/dispatch/authorize", response_model=BridgeDispatchResponse)
+def authorize_bridge_deployment(payload: BridgeDispatchRequest, user: Dict[str, Any] = Depends(current_user)):
+    pred = get_zone_prediction(payload.zone_id, payload.scenario)
+    vendors = payload.vendors_count or pred["registered_vendors"]
+    capital = payload.capital_authorized_lkr if payload.capital_authorized_lkr is not None else pred["capital_required_lkr"]
+    if capital <= 0:
+        raise HTTPException(status_code=422, detail="Capital must be positive. This zone has no recommended bridge amount; enter one explicitly.")
+
+    record = db_client.create_dispatch({
+        "zone_id": pred["zone_id"],
+        "block_code": pred["block_code"],
+        "coordinator_name": user["name"],
+        "created_by": user["id"],
+        "vendors_count": vendors,
+        "capital_authorized_lkr": capital,
+        "mode": "scenario" if payload.scenario else "live",
+        "action_window_expires_at": pred["collapse_expected_at"],
+        "notes": payload.notes,
+    })
+    return {**record, "message": f"Bridge liquidity of Rs {capital:,.0f} authorized for {vendors} vendors in block {pred['block_code']}."}
+
+
+@router.get("/dispatches", response_model=List[BridgeDispatchResponse])
+def list_dispatches(user: Dict[str, Any] = Depends(current_user)):
+    return db_client.list_dispatches()
+
+
+@router.patch("/dispatches/{dispatch_id}", response_model=BridgeDispatchResponse)
+def update_dispatch(dispatch_id: str, body: DispatchStatusUpdate, user: Dict[str, Any] = Depends(current_user)):
+    try:
+        updated = db_client.update_dispatch_status(dispatch_id, body.status)
+    except InvalidTransition as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    if updated is None:
+        raise HTTPException(status_code=404, detail=f"Dispatch '{dispatch_id}' not found")
+    return updated
+
 
 @router.get("/evaluation", response_model=List[BenchmarkEvaluationSchema])
 def get_model_benchmarks():
-    """Returns out-of-sample empirical evaluation results against Naïve & ARIMA baselines."""
-    eval_file = os.path.join(os.path.dirname(__file__), "..", "..", "ml_engine", "evaluation", "evaluation_results.json")
-    if os.path.exists(eval_file):
-        with open(eval_file, "r", encoding="utf-8") as f:
-            return json.load(f)
-    # If not yet generated, trigger benchmark
-    from ml_engine.evaluation.evaluate_models import run_full_benchmark
-    return run_full_benchmark()
-
-@router.post("/pipeline/refresh")
-def force_pipeline_refresh(background_tasks: BackgroundTasks):
-    """Triggers an immediate on-demand ingestion run across weather, transit, and civic news."""
-    from data_pipeline.scheduler import IngestionWorker
-    worker = IngestionWorker()
-    background_tasks.add_task(worker.run_cycle)
-    return {"message": "On-demand ingestion cycle initiated in background worker."}
+    if not os.path.exists(EVAL_FILE):
+        raise HTTPException(status_code=503, detail="Benchmarks not generated. Run `python -m ml_engine.evaluation.evaluate_models`.")
+    with open(EVAL_FILE, "r", encoding="utf-8") as f:
+        return json.load(f)
