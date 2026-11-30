@@ -1,0 +1,36 @@
+* { box-sizing: border-box; margin: 0; padding: 0; }
+:root {
+  --teal: #0F766E; --teal-d: #0B5A54; --teal-50: #E8F5F3; --teal-100: #D2EDE9;
+  --ink: #0B1F2A; --ink-2: #3D5361; --muted: #6B7F8C; --line: #DCE6EA;
+  --coral: #F4637A; --crit: #E11D48; --high: #D97706; --ok: #059669;
+  --card: #FFFFFF; --bg: #F6FAFA;
+}
+html, body { width: 1080px; height: 1350px; overflow: hidden; }
+body {
+  font-family: "Segoe UI Variable Display", "Segoe UI", Roboto, sans-serif;
+  color: var(--ink); background: var(--bg); position: relative;
+  -webkit-font-smoothing: antialiased;
+}
+.eyebrow { font-size: 17px; letter-spacing: .32em; font-weight: 600; color: var(--teal); text-transform: uppercase; }
+.brand { display: flex; align-items: center; gap: 14px; }
+.brand .logo { width: 52px; height: 52px; border-radius: 14px; background: var(--teal); display: grid; place-items: center; }
+.brand .name { font-size: 26px; font-weight: 700; color: var(--teal); }
+.footer {
+  position: absolute; left: 72px; right: 72px; bottom: 44px; display: flex; justify-content: space-between;
+  align-items: center; font-size: 18px; color: var(--muted);
+}
+.footer b { color: var(--ink); font-weight: 600; }
+.gh { display: flex; align-items: center; gap: 10px; }
+
+/* Phone mock-up */
+.phone {
+  position: absolute; width: 330px; height: 690px; border-radius: 54px; padding: 11px;
+  background: linear-gradient(145deg, #2A3238, #0E1418); box-shadow: 0 40px 80px -20px rgba(11,31,42,.45), 0 0 0 2px #3A444B inset;
+}
+.phone .screen { width: 100%; height: 100%; border-radius: 44px; overflow: hidden; background: #fff; position: relative; }
+.phone .screen img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
+.phone .cam { position: absolute; top: 24px; left: 50%; width: 13px; height: 13px; margin-left: -6px; border-radius: 50%; background: #0E1418; z-index: 2; }
+
+.card { background: var(--card); border-radius: 22px; box-shadow: 0 18px 40px -18px rgba(11,31,42,.25); border: 1px solid var(--line); }
+.icon { width: 60px; height: 60px; border-radius: 50%; display: grid; place-items: center; flex: none; }
+.icon svg { width: 28px; height: 28px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }

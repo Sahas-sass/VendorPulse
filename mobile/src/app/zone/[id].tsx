@@ -92,15 +92,15 @@ export default function ZoneDetailScreen() {
               </ThemedText>
             </View>
             <View style={styles.rowBetween}>
-              <View>
+              <View style={styles.heroCol}>
                 <ThemedText style={[styles.big, { color: meta.color }]}>{zone.collapse_probability.toFixed(0)}%</ThemedText>
                 <ThemedText type="small" themeColor="textSecondary">
                   chance of cash-flow collapse
                 </ThemedText>
               </View>
-              <View style={{ alignItems: 'flex-end' }}>
+              <View style={[styles.heroCol, styles.heroRight]}>
                 <ThemedText style={styles.mid}>{countdown(zone.collapse_expected_at)}</ThemedText>
-                <ThemedText type="small" themeColor="textSecondary">
+                <ThemedText type="small" themeColor="textSecondary" style={styles.alignRight}>
                   until {weekday(zone.collapse_expected_at.slice(0, 10))} market open
                 </ThemedText>
               </View>
@@ -227,6 +227,10 @@ const styles = StyleSheet.create({
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   big: { fontSize: 44, fontWeight: '800', lineHeight: 50 },
   mid: { fontSize: 24, fontWeight: '800', lineHeight: 30 },
+  // Both columns share the row and wrap, so long dates never push the countdown off-screen
+  heroCol: { flex: 1, flexShrink: 1 },
+  heroRight: { alignItems: 'flex-end', marginLeft: 12 },
+  alignRight: { textAlign: 'right' },
   horizons: { flexDirection: 'row', gap: Spacing.two },
   horizon: { flex: 1, alignItems: 'center', gap: 4 },
   barTrack: { width: 18, height: 70, borderRadius: 9, justifyContent: 'flex-end', overflow: 'hidden' },
