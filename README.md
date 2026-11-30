@@ -7,6 +7,8 @@
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009688.svg)](https://fastapi.tiangolo.com)
 [![Expo](https://img.shields.io/badge/Expo%20SDK-58-000020.svg)](https://expo.dev)
 
+> **📲 Android app:** [Download the VendorPulse APK](https://expo.dev/artifacts/eas/EM7on4SLQKKQxUpeeWmdFrtw5fhnNYC3uPflGASCR2k.apk) · uses the hosted API at `vendorpulse-api-4siq.onrender.com`
+
 ---
 
 ## 📌 Overview
@@ -24,11 +26,11 @@ Traditional micro-finance institutions and relief agencies act **retroactively**
 
 | Part | Folder | What it is |
 | :--- | :--- | :--- |
-| **Mobile app** | `mobile/` | Expo (React Native) app for field coordinators: sign in, threat map, 3-day zone forecasts with explanations, bridge-capital authorization, dispatch tracking, risk alerts. Runs in **Expo Go**. |
+| **Mobile app** | `mobile/` | Expo (React Native) app for field coordinators: sign in, threat map, 3-day zone forecasts with explanations, bridge-capital authorization, dispatch tracking, risk alerts. Installable Android APK, or run in **Expo Go**. |
 | **API** | `backend/` | FastAPI service: authentication, predictions, scenarios, dispatch workflow, benchmarks. SQLite by default, Supabase optional. |
 | **Data pipeline** | `data_pipeline/` | Weather (OpenWeatherMap → Open-Meteo fallback), Sri Lankan news RSS + rule-based NLP, corridor estimates, scenario simulator. |
 | **ML engine** | `ml_engine/` | Multi-horizon quantile network (trained in PyTorch, served in NumPy), naïve and ARIMA baselines, evaluation. |
-| **Docs** | `docs/` | Technical report and 2-page summary. |
+| **Docs** | `docs/` | Technical report and project summary PDF (`docs/VendorPulse_Project_Summary.pdf`). |
 
 ---
 
@@ -202,6 +204,25 @@ Render's free disk is wiped on every deploy and restart, so the hosted API store
 4. Point the app at it: in `mobile/.env` set `EXPO_PUBLIC_API_BASE=https://<service>.onrender.com/api` and restart Expo.
 
 Free services sleep after 15 minutes without traffic; the first request then takes up to a minute (the app says so while it waits). For demos, ping `/api/health` every 10 minutes with a free monitor such as UptimeRobot.
+
+---
+
+## 📲 Install the Android app (APK)
+
+1. On the Android phone, open the [APK download link](https://expo.dev/artifacts/eas/EM7on4SLQKKQxUpeeWmdFrtw5fhnNYC3uPflGASCR2k.apk) (or scan it as a QR code).
+2. Open the downloaded `.apk`. When Android asks, allow *Install unknown apps* for your browser or file manager.
+3. Launch **VendorPulse**, create an account, and allow notifications for risk alerts.
+
+The APK talks to the hosted Render API, so no computer or Wi-Fi setup is needed. The first request after a quiet period can take up to a minute while the free server wakes up.
+
+**Rebuilding it** (from `mobile/`, needs a free Expo account):
+```bash
+npm install -g eas-cli
+eas login
+eas build -p android --profile preview      # installable APK
+eas build -p android --profile production   # Play Store app bundle (.aab)
+```
+`eas.json` sets `EXPO_PUBLIC_API_BASE` for each profile, because `.env` is not uploaded to the build servers. Expo generates and keeps the signing key.
 
 ---
 
