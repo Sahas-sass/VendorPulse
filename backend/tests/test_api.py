@@ -161,3 +161,25 @@ def test_evaluation():
     vp = rows[0]
     assert vp["false_positive_rate"] < 0.20
     assert vp["f1_score"] > max(r["f1_score"] for r in rows[1:])
+
+
+def test_refresh_requires_sign_in_and_is_rate_limited():
+    assert client.post("/api/pipeline/refresh").status_code == 401
+    first = client.post("/api/pipeline/refresh", params={"scenario": "normal_day"}, headers=auth())
+    assert first.status_code == 200
+    second = client.post("/api/pipeline/refresh", params={"scenario": "normal_day"}, headers=auth())
+    assert second.status_code == 200
+    assert second.json()["generated_at"] == first.json()["generated_at"]  # served from cache within cooldown
+
+
+def test_dispatch_input_limits():
+    base = {"zone_id": "ZONE-PETTAH-01", "scenario": "monsoon_flood_strike"}
+    assert client.post("/api/dispatch/authorize", headers=auth(), json={**base, "capital_authorized_lkr": -5}).status_code == 422
+    assert client.post("/api/dispatch/authorize", headers=auth(), json={**base, "capital_authorized_lkr": 9e12}).status_code == 422
+    assert client.post("/api/dispatch/authorize", headers=auth(), json={**base, "vendors_count": 0}).status_code == 422
+    assert client.post("/api/dispatch/authorize", headers=auth(), json={**base, "notes": "x" * 501}).status_code == 422
+
+
+def test_cors_does_not_allow_credentials():
+    r = client.options("/api/dispatches", headers={"Origin": "https://evil.example", "Access-Control-Request-Method": "GET"})
+    assert r.headers.get("access-control-allow-credentials") != "true"

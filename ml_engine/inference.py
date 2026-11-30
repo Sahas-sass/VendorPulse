@@ -66,7 +66,8 @@ class RiskPredictor:
         per_vendor_turnover = zone["daily_volume_lkr"] / max(1, zone["registered_vendors"])
         # No bridge capital is recommended for zones that stay in MONITOR
         per_vendor_bridge = 0.0 if head["status"] == "MONITOR" else round(per_vendor_turnover * head["p50_drop"] * BRIDGE_COVER_DAYS, -3)
-        certainty = max(prob, 1 - prob) * (0.7 if degraded else 1.0)
+        # A synthetic-data model should never claim near-100% certainty
+        certainty = min(0.95, max(prob, 1 - prob)) * (0.7 if degraded else 1.0)
 
         return {
             "zone_id": zone["zone_id"],

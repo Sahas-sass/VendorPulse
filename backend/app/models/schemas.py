@@ -93,10 +93,10 @@ class ScenarioSchema(BaseModel):
 
 class BridgeDispatchRequest(BaseModel):
     zone_id: str
-    vendors_count: Optional[int] = Field(None, description="Defaults to the zone's registered vendors")
-    capital_authorized_lkr: Optional[float] = Field(None, description="Defaults to the model's recommended amount")
-    scenario: Optional[str] = Field(None, description="Scenario the decision was made under, if any")
-    notes: Optional[str] = None
+    vendors_count: Optional[int] = Field(None, ge=1, le=5000, description="Defaults to the zone's registered vendors")
+    capital_authorized_lkr: Optional[float] = Field(None, gt=0, le=50_000_000, description="Defaults to the model's recommended amount (max Rs 50M)")
+    scenario: Optional[str] = Field(None, max_length=64, description="Scenario the decision was made under, if any")
+    notes: Optional[str] = Field(None, max_length=500)
 
 
 class BridgeDispatchResponse(BaseModel):

@@ -1,4 +1,4 @@
--- VendorPulse: one-shot Supabase setup for an EXISTING project that already ran 001_initial_schema.sql.
+-- VendorPulse: one-shot Supabase setup (002-005) for an EXISTING project that already ran 001_initial_schema.sql.
 -- Paste this whole file into Supabase -> SQL Editor -> Run. Safe to run more than once.
 -- (For a brand-new project, run 001_initial_schema.sql first.)
 
@@ -69,3 +69,11 @@ ALTER TABLE public.bridge_dispatches ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.app_users ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.app_sessions ENABLE ROW LEVEL SECURITY;
 
+
+-- ===================== 005_indexes.sql =====================
+-- VendorPulse 005: indexes for the queries the API runs. Safe to run more than once.
+CREATE INDEX IF NOT EXISTS idx_dispatches_created_at ON public.bridge_dispatches (created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_predictions_evaluated_at ON public.risk_predictions (evaluated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_predictions_zone ON public.risk_predictions (zone_id, evaluated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON public.app_sessions (user_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_expires ON public.app_sessions (expires_at);

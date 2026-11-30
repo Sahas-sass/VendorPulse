@@ -18,8 +18,8 @@ logger = logging.getLogger("VendorPulse.IngestionWorker")
 
 
 def run_cycle():
-    from backend.app.api.endpoints import refresh_pipeline
-    payload = refresh_pipeline()
+    from backend.app.api.endpoints import force_refresh
+    payload = force_refresh()
     logger.info(f"Ingestion pass complete (weather: {payload['sources']['weather']}, news: {payload['sources']['news']})")
     for z in payload["zones"]:
         logger.info(f"  [{z['block_code']}] {z['name']}: {z['status']} {z['collapse_probability']}% in {z['time_to_collapse_hours']}h")

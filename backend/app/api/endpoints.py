@@ -42,6 +42,7 @@ from ..models.schemas import (
 router = APIRouter(prefix="/api", tags=["VendorPulse"])
 
 PREDICTION_CACHE_TTL = 10 * 60
+REFRESH_COOLDOWN_SECONDS = 60
 EVAL_FILE = os.path.join(os.path.dirname(__file__), "..", "..", "..", "ml_engine", "evaluation", "evaluation_results.json")
 STATUS_ORDER = {"CRITICAL": 0, "HIGH_RISK": 1, "MONITOR": 2}
 
@@ -84,7 +85,7 @@ def health_check():
     return {
         "status": "healthy",
         "service": "VendorPulse Intelligence Core",
-        "version": "2.1.0",
+        "version": "2.2.0",
         "database": db_client.backend_name,
         "model": "Multi-horizon quantile network (NumPy inference)",
     }
@@ -117,9 +118,21 @@ def get_zone_prediction(zone_id: str, scenario: Optional[str] = None):
     return match
 
 
+_last_refresh: Dict[str, float] = {}
+
+
 @router.post("/pipeline/refresh", response_model=PredictionsResponse)
-def refresh_pipeline(scenario: Optional[str] = None):
-    """Clears weather/news/prediction caches and recomputes immediately."""
+def refresh_pipeline(scenario: Optional[str] = None, user: Dict[str, Any] = Depends(current_user)):
+    """Clears weather/news/prediction caches and recomputes (sign-in required, at most once a minute)."""
+    key = scenario or "__live__"
+    if time.time() - _last_refresh.get(key, 0) < REFRESH_COOLDOWN_SECONDS:
+        return compute_predictions(scenario)  # recently refreshed: serve the fresh cache
+    _last_refresh[key] = time.time()
+    return force_refresh(scenario)
+
+
+def force_refresh(scenario: Optional[str] = None) -> Dict[str, Any]:
+    """Internal: clear caches and recompute (used by the scheduler and the refresh endpoint)."""
     _normalizer.weather._cache_time = 0
     _normalizer.news._cache_time = 0
     return compute_predictions(scenario, force=True)

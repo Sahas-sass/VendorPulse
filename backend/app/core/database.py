@@ -174,10 +174,13 @@ class DatabaseClient:
         now = datetime.now(timezone.utc)
         row = {"token_hash": _token_hash(token), "user_id": user_id, "created_at": now.isoformat(),
                "expires_at": (now + timedelta(days=SESSION_DAYS)).isoformat()}
+        now_iso = now.isoformat()
         if self.supabase:
+            self.supabase.table("app_sessions").delete().lt("expires_at", now_iso).execute()
             self.supabase.table("app_sessions").insert(row).execute()
         else:
             with self._lock, self._conn() as c:
+                c.execute("DELETE FROM app_sessions WHERE expires_at < ?", (now_iso,))
                 c.execute("INSERT INTO app_sessions (token_hash, user_id, created_at, expires_at) "
                           "VALUES (:token_hash, :user_id, :created_at, :expires_at)", row)
         return token
