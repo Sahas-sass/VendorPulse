@@ -7,7 +7,8 @@ import { STATUS_META } from '@/lib/format';
 import type { ZonePrediction } from '@/lib/types';
 
 /**
- * Risk map using Leaflet + OpenStreetMap (CARTO light tiles) inside a WebView.
+ * Risk map using Leaflet + OpenStreetMap standard tiles inside a WebView.
+ * (CARTO's basemaps were tried first but now return "API KEY REQUIRED" tiles.)
  * No API key or billing account is needed, and it works the same in Expo Go, Android APKs and iOS.
  * Leaflet is loaded from unpkg with Subresource Integrity hashes, so only the exact 1.9.4 files run.
  * The web build uses risk-map.web.tsx instead.
@@ -46,12 +47,13 @@ function buildHtml(center: [number, number] | null) {
   .pin{display:inline-block;white-space:nowrap;padding:3px 8px;border-radius:999px;color:#fff;font-size:11px;
        font-weight:800;box-shadow:0 1px 4px rgba(0,0,0,.25);transform:translate(-50%,-50%)}
   .leaflet-control-attribution{font-size:9px}
+  .leaflet-tile-pane{filter:saturate(.35) brightness(1.04)}
 </style></head><body><div id="map"></div><script>
   var map = L.map('map', { zoomControl:false, dragging:false, scrollWheelZoom:false, boxZoom:false, keyboard:false,
                            touchZoom:true, doubleClickZoom:true, attributionControl:true });
   map.setView(${JSON.stringify(center ?? [6.9285, 79.858])}, ${center ? 15 : 14});
-  L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
-    subdomains:'abcd', maxZoom:19, attribution:'&copy; OpenStreetMap contributors &copy; CARTO'
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom:19, attribution:'&copy; OpenStreetMap contributors'
   }).addTo(map);
   var layer = L.layerGroup().addTo(map);
   var fitted = ${center ? 'true' : 'false'};

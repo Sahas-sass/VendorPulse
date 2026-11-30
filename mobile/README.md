@@ -39,6 +39,6 @@ src/components/              UI kit, forms, launch splash, map (risk-map.web.tsx
 
 ## Notes
 
-- Everything here runs in Expo Go and in standalone builds without API keys: the map is Leaflet + OpenStreetMap (CARTO tiles) in a WebView; AsyncStorage, SecureStore and local notifications are bundled.
+- Everything here runs in Expo Go and in standalone builds without API keys: the map is Leaflet + OpenStreetMap tiles in a WebView; AsyncStorage, SecureStore and local notifications are bundled.
 - Remote push notifications on Android need a development build (`eas build --profile development`); the app currently uses local notifications when a zone newly turns CRITICAL.
 - Checks before committing: `npx tsc --noEmit`, `npx expo lint`, `npx expo-doctor`.
