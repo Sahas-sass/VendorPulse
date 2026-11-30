@@ -1,45 +1,44 @@
 """
-VendorPulse - Scheduled Ingestion Worker
-Runs periodic 3-hour polling cycles to ingest, normalize, and update zone disruption states.
-Can be executed as a background worker or invoked on-demand.
+VendorPulse - Scheduled ingestion worker.
+
+Re-ingests weather + news and recomputes live predictions every INGESTION_INTERVAL_MINUTES
+(default 180). Predictions are written to the prediction log by the API layer.
+
+Run:  python -m data_pipeline.scheduler          (loop)
+      python -m data_pipeline.scheduler --once   (single pass, e.g. from a cron job)
 """
 
-import time
-import json
 import logging
-from datetime import datetime, timezone
-from .normalizer import DataPipelineNormalizer
+import os
+import sys
+import time
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("VendorPulse.IngestionWorker")
 
-class IngestionWorker:
-    def __init__(self, interval_seconds: int = 10800):  # Default 3 hours = 10800s
-        self.interval_seconds = interval_seconds
-        self.normalizer = DataPipelineNormalizer()
-        self.is_running = False
 
-    def run_cycle(self):
-        """Executes a single end-to-end data ingestion and normalization pass."""
-        logger.info("Executing scheduled 3-hour multi-modal ingestion pass...")
+def run_cycle():
+    from backend.app.api.endpoints import refresh_pipeline
+    payload = refresh_pipeline()
+    logger.info(f"Ingestion pass complete (weather: {payload['sources']['weather']}, news: {payload['sources']['news']})")
+    for z in payload["zones"]:
+        logger.info(f"  [{z['block_code']}] {z['name']}: {z['status']} {z['collapse_probability']}% in {z['time_to_collapse_hours']}h")
+    return payload
+
+
+def main():
+    interval = int(os.getenv("INGESTION_INTERVAL_MINUTES", "180")) * 60
+    if "--once" in sys.argv:
+        run_cycle()
+        return
+    logger.info(f"Ingestion worker started, interval {interval}s")
+    while True:
         try:
-            snapshots = self.normalizer.generate_zone_feature_snapshots()
-            logger.info(f"Successfully processed {len(snapshots)} commercial zones across Colombo 01-15.")
-            for s in snapshots:
-                logger.info(f" -> Zone [{s['block_code']}] {s['name']}: Rain Peak {s['features']['precipitation_48h_peak_mm']}mm | Speed Drop {s['features']['traffic_speed_drop_pct']}% | Drivers: {', '.join(s['risk_drivers'])}")
-            return snapshots
+            run_cycle()
         except Exception as e:
-            logger.error(f"Ingestion cycle encountered error: {e}", exc_info=True)
-            return []
+            logger.error(f"Ingestion cycle failed: {e}", exc_info=True)
+        time.sleep(interval)
 
-    def start_loop(self):
-        """Runs the continuous ingestion loop."""
-        self.is_running = True
-        logger.info(f"VendorPulse ingestion worker started. Polling interval: {self.interval_seconds}s.")
-        while self.is_running:
-            self.run_cycle()
-            time.sleep(self.interval_seconds)
 
 if __name__ == "__main__":
-    worker = IngestionWorker()
-    worker.run_cycle()
+    main()

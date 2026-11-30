@@ -57,10 +57,23 @@ DISRUPTION_PATTERNS = {
     }
 }
 
+ROUTE_PATTERN = re.compile(r"\broute\s*(?:no\.?\s*)?(\d{1,3})\b")
+
+CATEGORY_LABELS = {
+    "FLOODING": "Street flooding reported",
+    "TRANSIT_STRIKE": "Transit stoppage reported",
+    "ROAD_CLOSURE": "Road closure / diversion",
+    "CIVIC_UNREST": "Protest and police diversions",
+    "SUPPLY_CHAIN": "Wholesale supply disruption",
+    "GENERAL_MUNICIPAL_ALERT": "Municipal advisory issued",
+}
+
+
 class ColomboCivicEntityExtractor:
     """
-    NLP Entity & Disruption Extractor.
-    Extracts Colombo geographic entities and computes disruption severity scores.
+    Rule-based (gazetteer + keyword) extractor for Colombo civic disruption news.
+    Maps a headline/summary to commercial zones, disruption categories, affected bus routes
+    and a severity score. Items that mention no known Colombo zone are NOT assigned to any zone.
     """
 
     def __init__(self):
@@ -68,67 +81,48 @@ class ColomboCivicEntityExtractor:
         self.patterns = DISRUPTION_PATTERNS
 
     def extract_from_text(self, headline: str, summary: str = "") -> Dict[str, Any]:
-        """
-        Processes news headline and summary body text, extracting target Colombo zones,
-        identified disruption drivers, and an aggregate severity rating.
-        """
-        combined_text = f"{headline} {summary}".lower()
+        text = f"{headline} {summary}".lower()
 
-        # 1. Match Geographic Entities
-        matched_zones = []
-        matched_landmarks = []
+        matched_zones: List[str] = []
+        matched_landmarks: List[str] = []
         for zone_id, synonyms in self.gazetteer.items():
             for synonym in synonyms:
-                pattern = r"\b" + re.escape(synonym) + r"\b"
-                if re.search(pattern, combined_text):
+                if re.search(r"\b" + re.escape(synonym) + r"\b", text):
                     if zone_id not in matched_zones:
                         matched_zones.append(zone_id)
                     matched_landmarks.append(synonym.title())
 
-        # 2. Identify Disruption Category & Drivers
-        detected_categories = []
-        risk_drivers = []
-        max_severity = 0.0
-
+        categories: List[str] = []
+        severity = 0.0
         for category, info in self.patterns.items():
-            for kw in info["keywords"]:
-                if kw in combined_text:
-                    if category not in detected_categories:
-                        detected_categories.append(category)
-                    driver_title = self._format_driver_text(kw, category, combined_text)
-                    if driver_title and driver_title not in risk_drivers:
-                        risk_drivers.append(driver_title)
-                    max_severity = max(max_severity, info["base_severity"])
+            if any(kw in text for kw in info["keywords"]):
+                categories.append(category)
+                severity = max(severity, info["base_severity"])
 
-        # Default fallback if no specific category matched but text has incident markers
-        if not detected_categories and any(w in combined_text for w in ["warning", "alert", "halt"]):
-            detected_categories.append("GENERAL_MUNICIPAL_ALERT")
-            max_severity = 0.50
-            risk_drivers.append("Municipal traffic advisory issued")
+        if not categories and any(w in text for w in ["warning", "alert", "halt"]):
+            categories.append("GENERAL_MUNICIPAL_ALERT")
+            severity = 0.50
+
+        routes = sorted(set(ROUTE_PATTERN.findall(text)), key=int)
+        transit_suspensions: List[str] = []
+        if "TRANSIT_STRIKE" in categories:
+            transit_suspensions = [f"Bus Route {r} suspended" for r in routes] or ["Transit stoppage reported"]
+
+        road_closures: List[str] = []
+        if "ROAD_CLOSURE" in categories or "FLOODING" in categories:
+            road = next((lm for lm in matched_landmarks if "mawatha" in lm.lower() or "road" in lm.lower() or "street" in lm.lower()), None)
+            if "ROAD_CLOSURE" in categories:
+                road_closures.append(f"{road} closed / diverted" if road else "Road closure reported")
+            if "FLOODING" in categories:
+                road_closures.append(f"Flooding at {road}" if road else "Street flooding reported")
 
         return {
-            "matched_zones": matched_zones if matched_zones else ["ZONE-PETTAH-01"], # default commercial center
-            "matched_landmarks": list(set(matched_landmarks)),
-            "detected_categories": detected_categories,
-            "risk_drivers": risk_drivers[:3],  # Top 3 concise drivers for the field card
-            "severity_score": round(max_severity, 2),
-            "confidence": 0.90 if matched_zones and detected_categories else 0.65
+            "matched_zones": matched_zones,
+            "matched_landmarks": sorted(set(matched_landmarks)),
+            "detected_categories": categories,
+            "risk_drivers": [CATEGORY_LABELS[c] for c in categories][:3],
+            "transit_suspensions": transit_suspensions,
+            "road_closures": road_closures,
+            "severity_score": round(severity, 2),
+            "confidence": 0.90 if matched_zones and categories else 0.65,
         }
-
-    def _format_driver_text(self, keyword: str, category: str, text: str) -> str:
-        """Formats clean, concise risk driver labels matching the UI specification."""
-        if "138" in text or "route 138" in text:
-            return "Bus Route 138 suspended"
-        if "drainage" in text or "overflow" in text or "inundat" in text:
-            return "Flooded primary drainage"
-        if "road closed" in text or "bodhiraja" in text:
-            return "Bodhiraja Mawatha road closure"
-        if category == "FLOODING":
-            return "Severe localized street flooding"
-        if category == "TRANSIT_STRIKE":
-            return "Commercial feeder transit stoppage"
-        if category == "CIVIC_UNREST":
-            return "Demonstration and police diversions"
-        if category == "SUPPLY_CHAIN":
-            return "Perishable produce supply bottleneck"
-        return f"{keyword.capitalize()} reported"

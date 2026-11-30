@@ -1,94 +1,114 @@
 """
-VendorPulse - Multi-Modal Normalizer & Feature Synthesizer
-Merges meteorological, traffic congestion, and civic NLP streams into
-standardized UTC+5:30 multi-horizon feature vectors for each Colombo commercial zone.
+VendorPulse - Multi-modal normalizer.
+
+Merges weather, news (NLP) and corridor estimates into per-zone, per-horizon model inputs.
+Horizons are the next three trading days (tomorrow, +2, +3), i.e. the 24-72h window in which
+a bridge loan can still reach vendors before the disruption.
+
+Works in two modes:
+  * live      - real weather (OpenWeatherMap / Open-Meteo) + live RSS news
+  * scenario  - scripted inputs from data_pipeline/scenarios.py
 """
 
-from datetime import datetime, timezone, timedelta
-from typing import Dict, Any, List
-from .zones import COLOMBO_COMMERCIAL_ZONES
-from .weather.owm_client import OpenWeatherClient
-from .traffic.traffic_monitor import TrafficMonitor
+from datetime import date, datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional
+
 from .nlp.news_scraper import ColomboNewsScraper
+from .scenarios import get_scenario, scenario_weather
+from .traffic.traffic_monitor import estimate_corridor_state
+from .weather.weather_service import WeatherService
+from .zones import COLOMBO_COMMERCIAL_ZONES
 
 COLOMBO_TZ = timezone(timedelta(hours=5, minutes=30))
+MARKET_OPEN_HOUR = 8  # disruption assumed to bite at market opening on the affected day
+HORIZON_DAYS = (1, 2, 3)
+
+
+def horizon_features(zone: Dict[str, Any], day: date, rain_mm: float, suspensions: List[str],
+                     closures: List[str], nlp_severity: float) -> Dict[str, float]:
+    """Builds the model input dict for one zone on one day (keys = numpy_inference.INPUT_FEATURES)."""
+    corridor = estimate_corridor_state(zone["zone_id"], rain_mm, suspensions, closures)
+    speed = corridor["speed_drop_percent"]
+    dow = day.weekday()
+    return {
+        "baseline_vulnerability": zone["baseline_vulnerability_score"],
+        # The model was calibrated with same-day rain for both rain inputs
+        "rain_observed_past_24h_mm": rain_mm,
+        "rain_forecast_48h_mm": rain_mm,
+        "traffic_congestion_index": corridor["congestion_index"],
+        "traffic_speed_drop_pct": speed,
+        "suspended_routes_count": len(suspensions),
+        "nlp_civic_severity": nlp_severity,
+        "day_of_week": dow,
+        "is_weekend": 1 if dow >= 5 else 0,
+        "compounded_weather_transit_shock": min(10.0, (rain_mm / 50.0) * (speed / 50.0)),
+    }
+
 
 class DataPipelineNormalizer:
     def __init__(self):
-        self.weather_client = OpenWeatherClient()
-        self.traffic_monitor = TrafficMonitor()
-        self.news_scraper = ColomboNewsScraper()
+        self.weather = WeatherService()
+        self.news = ColomboNewsScraper()
 
-    def generate_zone_feature_snapshots(self) -> List[Dict[str, Any]]:
-        """
-        Polls all three layers and generates standardized time-series feature records
-        for each Colombo commercial zone.
-        """
-        now_colombo = datetime.now(COLOMBO_TZ)
-        weather_data = self.weather_client.get_weather_forecast()
-        traffic_data = self.traffic_monitor.get_corridor_telemetry()
-        news_disruptions = self.news_scraper.fetch_recent_civic_disruptions()
+    def build_context(self, scenario_id: Optional[str] = None) -> Dict[str, Any]:
+        """Returns {mode, scenario, weather, news, sources, zones: [zone_state...]}."""
+        now = datetime.now(COLOMBO_TZ)
+        if scenario_id:
+            scenario = get_scenario(scenario_id)
+            if scenario is None:
+                raise KeyError(scenario_id)
+            weather = scenario_weather(scenario)
+            news = self.news.analyse([{**n, "published_at": "scenario"} for n in scenario["news"]])
+            sources = {"weather": "scenario", "news": "scenario", "traffic": "rain_and_news_estimate"}
+        else:
+            scenario = None
+            weather = self.weather.get_forecast()
+            news = self.news.fetch_recent_civic_disruptions()
+            sources = {
+                "weather": weather["source"],
+                "news": ", ".join(f"{k}: {v}" for k, v in self.news.last_status.items()) or "not fetched",
+                "traffic": "rain_and_news_estimate",
+            }
 
-        snapshots = []
+        rain_by_date = {d["date"]: d for d in weather["daily"]}
+        zones = []
         for zone in COLOMBO_COMMERCIAL_ZONES:
             zid = zone["zone_id"]
+            zone_news = [n for n in news if zid in n["nlp_data"]["matched_zones"]]
+            suspensions = list(dict.fromkeys(s for n in zone_news for s in n["nlp_data"]["transit_suspensions"]))
+            closures = list(dict.fromkeys(c for n in zone_news for c in n["nlp_data"]["road_closures"]))
+            nlp_sev = max((n["nlp_data"]["severity_score"] for n in zone_news), default=0.0)
 
-            # 1. Match traffic telemetry for zone
-            ztraffic = next((t for t in traffic_data if t["zone_id"] == zid), None)
-            congestion_idx = ztraffic["congestion_index"] if ztraffic else 2.0
-            speed_drop = ztraffic["speed_drop_percent"] if ztraffic else 10.0
-            suspended_routes = ztraffic["active_route_suspensions"] if ztraffic else []
-            road_blocks = ztraffic["road_blockages"] if ztraffic else []
+            horizons = []
+            for offset in HORIZON_DAYS:
+                day = now.date() + timedelta(days=offset)
+                wx = rain_by_date.get(day.isoformat(), {"precipitation_mm": 0.0, "condition": "Unknown"})
+                impact_at = datetime(day.year, day.month, day.day, MARKET_OPEN_HOUR, tzinfo=COLOMBO_TZ)
+                horizons.append({
+                    "date": day.isoformat(),
+                    "impact_at": impact_at.isoformat(),
+                    "hours_until": round((impact_at - now).total_seconds() / 3600, 1),
+                    "rain_mm": wx["precipitation_mm"],
+                    "condition": wx["condition"],
+                    "features": horizon_features(zone, day, wx["precipitation_mm"], suspensions, closures, nlp_sev),
+                })
 
-            # 2. Match civic news alerts for zone
-            matched_news = [
-                n for n in news_disruptions 
-                if zid in n["nlp_data"]["matched_zones"]
-            ]
-            nlp_severity = max([n["nlp_data"]["severity_score"] for n in matched_news]) if matched_news else 0.0
+            zones.append({
+                "zone": zone,
+                "suspensions": suspensions,
+                "closures": closures,
+                "nlp_severity": nlp_sev,
+                "news": [{"source": n["source"], "headline": n["headline"], "published_at": n.get("published_at", ""),
+                          "url": n.get("url", ""), "categories": n["nlp_data"]["detected_categories"]} for n in zone_news],
+                "horizons": horizons,
+            })
 
-            # Collect explicit risk drivers for the field UI card
-            raw_drivers = []
-            for n in matched_news:
-                raw_drivers.extend(n["nlp_data"]["risk_drivers"])
-            if road_blocks:
-                raw_drivers.extend(road_blocks)
-            if suspended_routes:
-                raw_drivers.extend(suspended_routes)
-
-            # Deduplicate and sort drivers
-            dedup_drivers = list(dict.fromkeys(raw_drivers))
-            if not dedup_drivers:
-                dedup_drivers = ["Normal urban operating conditions"]
-
-            # 3. Weather features for Colombo zone
-            max_48h_rain = weather_data.get("72h_max_rain_window_mm", 15.0)
-            current_condition = weather_data.get("current_condition", "Fair")
-
-            snapshot = {
-                "zone_id": zid,
-                "block_code": zone["block_code"],
-                "name": zone["name"],
-                "district": zone["district"],
-                "coordinates": zone["coordinates"],
-                "registered_vendors": zone["registered_vendors"],
-                "daily_volume_lkr": zone["daily_volume_lkr"],
-                "timestamp_utc530": now_colombo.strftime("%Y-%m-%d %H:%M:%S UTC+05:30"),
-                "features": {
-                    "precipitation_48h_peak_mm": max_48h_rain,
-                    "weather_condition": current_condition,
-                    "traffic_congestion_index": congestion_idx,
-                    "traffic_speed_drop_pct": speed_drop,
-                    "suspended_routes_count": len(suspended_routes),
-                    "civic_nlp_severity": nlp_severity,
-                    "baseline_vulnerability": zone["baseline_vulnerability_score"]
-                },
-                "risk_drivers": dedup_drivers[:3],
-                "active_suspensions": suspended_routes,
-                "road_closures": road_blocks,
-                "degraded_confidence": weather_data.get("degraded_confidence", False),
-                "data_source_mode": weather_data.get("source", "hybrid_stream")
-            }
-            snapshots.append(snapshot)
-
-        return snapshots
+        return {
+            "mode": "scenario" if scenario else "live",
+            "scenario": {"id": scenario_id, "title": scenario["title"]} if scenario else None,
+            "generated_at": now.isoformat(),
+            "degraded": weather.get("degraded", False),
+            "sources": sources,
+            "weather": weather,
+            "zones": zones,
+        }
