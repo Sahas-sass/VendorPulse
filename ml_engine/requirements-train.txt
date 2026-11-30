@@ -1,0 +1,6 @@
+# Training, export and benchmarking (not needed by the API server)
+-r ../backend/requirements.txt
+torch>=2.2.0
+pandas>=2.2.0
+scikit-learn>=1.4.0
+statsmodels>=0.14.0

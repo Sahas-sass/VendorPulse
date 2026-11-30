@@ -1,13 +1,13 @@
 [
   {
     "model_name": "VendorPulse Multi-Horizon Neural Forecaster",
-    "accuracy": 0.9667,
-    "precision": 0.7234,
-    "recall": 0.8293,
-    "f1_score": 0.7727,
-    "false_positive_rate": 0.0233,
-    "p50_quantile_loss": 0.0359,
-    "p90_quantile_loss": 0.0191
+    "accuracy": 0.9983,
+    "precision": 0.9762,
+    "recall": 1.0,
+    "f1_score": 0.988,
+    "false_positive_rate": 0.0018,
+    "p50_quantile_loss": 0.0153,
+    "p90_quantile_loss": 0.0074
   },
   {
     "model_name": "Na\u00efve Persistence Baseline (T+1 = T0)",
